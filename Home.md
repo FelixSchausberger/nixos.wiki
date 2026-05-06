@@ -10,12 +10,6 @@ Welcome to the documentation wiki for this NixOS and Home Manager configuration.
 
 ### Operations
 - **[Emergency Recovery](Emergency-Recovery)** - System recovery procedures and troubleshooting
-- **[Cachix Setup](Cachix-Setup)** - Binary cache configuration for faster builds
-- **[Backup and Recovery](Backup-and-Recovery)** - Backup strategies and recovery procedures
-
-### Development
-- **[Contributing](Contributing)** - Development guidelines and workflow
-- **[GitHub Repository Setup](GitHub-Repository-Setup)** - Required settings for CI/CD and automation
 
 ## Repository Overview
 
@@ -54,11 +48,11 @@ This is a personal NixOS and Home Manager configuration using:
 
 ## Documentation Structure
 
-The wiki provides detailed documentation that supplements the main README:
+The wiki only contains operational runbooks that are hard to keep inline:
 
-- **Installation guides** cover complete setup procedures
-- **Operational guides** explain system management and recovery
-- **Development guides** define contribution workflows and standards
+- **Installation** for machine setup and provisioning
+- **Emergency Recovery** for lockout and repair workflows
+- **Secret Management** for sops-nix key and secret operations
 
 For quick reference and architecture overview, see the [main README](../../).
 
@@ -66,6 +60,4 @@ For quick reference and architecture overview, see the [main README](../../).
 
 - Check relevant wiki pages for detailed procedures
 - Review [Emergency Recovery](Emergency-Recovery) for troubleshooting
-- See [Contributing](Contributing) for development questions
 - Open issues on [GitHub](https://github.com/FelixSchausberger/nixos/issues)
-

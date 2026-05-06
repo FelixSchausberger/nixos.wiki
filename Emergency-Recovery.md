@@ -930,7 +930,7 @@ When emergency mode is enabled:
 
 Complete recovery workflow for WSL boot failures.
 
-**Important**: Before attempting recovery, ensure you have recent backups. See [Backup and Recovery](Backup-and-Recovery) for backup procedures.
+**Important**: Before attempting recovery, ensure you have recent backups.
 
 1. **Access Emergency Shell from Windows**
    ```powershell
@@ -1073,12 +1073,53 @@ Available in `/run/current-system/sw/bin/`:
 - [Zellij Integration Guide](https://zellij.dev/documentation/integration.html)
 - [Fish Shell Documentation](https://fishshell.com/docs/current/)
 
+## Backup and Restore (WSL)
+
+Use these commands when recovery requires restoring data from Windows-hosted backups.
+
+### Run Backups
+
+From Windows PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "\\wsl.localhost\NixOS\per\etc\nixos\tools\scripts\WSL-Backup-Orchestrator.ps1"
+```
+
+From WSL (incremental only):
+
+```bash
+sudo wsl-backup
+sudo wsl-backup-verify
+```
+
+### Restore Configuration Only
+
+```bash
+sudo rsync -aAXv /mnt/d/Backups/WSL-NixOS/incremental/<date>/per/etc/nixos/ /per/etc/nixos/
+sudo chown -R schausberger:users /per/etc/nixos
+sudo nixos-rebuild test --flake /per/etc/nixos
+```
+
+### Full Distribution Restore
+
+From Windows PowerShell:
+
+```powershell
+wsl --shutdown
+wsl --unregister NixOS
+wsl --import NixOS C:\WSL\NixOS D:\Backups\WSL-NixOS\full\NixOS_<timestamp>.tar
+```
+
+### Backup Retention
+
+- Keep at least 3 full exports.
+- Keep at least 30 days of incremental snapshots.
+- Run a monthly test restore to a temporary path.
+
 ## Additional Resources
 
-- [Backup and Recovery](Backup-and-Recovery) - Comprehensive backup and restore procedures
 - [Installation Guide](Installation) - Initial setup procedures
 - [Secret Management](Secret-Management) - sops-nix recovery
-- [Contributing](Contributing) - Development workflow
 - [NixOS Manual](https://nixos.org/manual/nixos/stable/) - Official documentation
 - [systemd Documentation](https://www.freedesktop.org/software/systemd/man/) - Emergency targets
 
