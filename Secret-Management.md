@@ -48,7 +48,7 @@ ssh-to-age -i ~/.ssh/id_ed25519.pub
 sudo mkdir -p /per/system
 
 # Convert private SSH key to age private key
-sudo ssh-to-age -i ~/.ssh/id_ed25519 > /per/system/sops-key.txt
+sudo ssh-to-age -i ~/.ssh/id_ed25519 -private-key > /per/system/sops-key.txt
 
 # Secure permissions
 sudo chmod 600 /per/system/sops-key.txt
@@ -74,7 +74,7 @@ creation_rules:
 
 ```bash
 # Set age key environment variable
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age -private-key)
 
 # Create secrets file
 touch secrets/secrets.yaml
@@ -91,7 +91,7 @@ Edit the secrets file:
 
 ```bash
 # Set age key (if not already set)
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age -private-key)
 
 # Edit secrets
 sops secrets/secrets.yaml
@@ -237,7 +237,7 @@ ssh-to-age -i ~/.ssh/id_ed25519_new.pub
 sops updatekeys secrets/secrets.yaml
 
 # Test with new key
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519_new | ssh-to-age)
+export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519_new | ssh-to-age -private-key)
 sops secrets/secrets.yaml
 
 # If successful, remove old key from .sops.yaml
@@ -249,7 +249,7 @@ sops updatekeys secrets/secrets.yaml
 
 ```bash
 # Update system age key file
-sudo ssh-to-age -i ~/.ssh/id_ed25519_new > /per/system/sops-key.txt
+sudo ssh-to-age -i ~/.ssh/id_ed25519_new -private-key > /per/system/sops-key.txt
 sudo chmod 600 /per/system/sops-key.txt
 
 # Rebuild system to use new key
@@ -284,7 +284,7 @@ sudo cat /per/system/sops-key.txt
 
 4. Re-export age key:
 ```bash
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age -private-key)
 ```
 
 ### Secrets Not Available at Runtime
