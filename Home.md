@@ -10,6 +10,7 @@ Welcome to the documentation wiki for this NixOS and Home Manager configuration.
 
 ### Operations
 - **[Emergency Recovery](Emergency-Recovery)** - System recovery procedures and troubleshooting
+- **[Test Coverage Research](Test-Coverage-Research)** - State of the art and future directions for NixOS configuration testing coverage
 
 ## Repository Overview
 
