@@ -156,11 +156,48 @@ REINDEX first (rebuilds indexes under the new collation), then REFRESH (records
 the new version and stops the warning). `template1` matters too: it is the
 template for future databases.
 
+## AMT out-of-band console (ME-side)
+
+**Symptom.** `amtterm-m920q` hangs on connect and `16994`/`16995` are closed
+from the LAN, so there is no console (SOL) or KVM to the m920q while the host is
+down.
+
+**Cause.** The ME ships with the redirection listener off, so SOL and KVM never
+listen even though the MEBx features are enabled. This is a device-side setting
+the flake cannot manage, and an ME reset or a firmware update clears it.
+
+**Fix** (from the m920q, where WS-Man is reachable through the host's LMS relay;
+both calls authenticate with the AMT password):
+
+1. Enable the redirection listener — `Put` on `AMT_RedirectionService` with
+   `ListenerEnabled = true`.
+2. Enable KVM — `RequestStateChange` on `CIM_KVMRedirectionSAP` with
+   `RequestedState = 2`.
+
+Both are persistent ME settings and survive host reboots.
+
+**Verify** from a LAN host other than the m920q (the ME and the host share one
+MAC, so host-to-ME is a dead end):
+
+```bash
+amtterm-m920q                       # expect the m920q ttyS0 login prompt
+for p in 16993 16995; do nc -z -w3 192.168.178.10 $p; done   # both open
+```
+
+**Remote (off-LAN) SOL and KVM.** The FRITZ!Box forwards `16993` (the management
+UI) but not `16995`, so SOL and KVM are LAN-only. Add a
+`16995/tcp -> 192.168.178.10:16995` rule to the existing port-share record
+(`landevice3256`, `m920q-amt`); the record already carries the host and ME
+identity and a second record cannot be created (the MAC and IP are in use).
+The exporter's TR-064 user cannot read or write the forward table, so this is
+done in the router UI (Heimnetz → Netzwerk → the m920q → Portfreigaben).
+Probing a share wakes the host after about two minutes.
+
 ## Checked, no action
 
 | Item | Finding |
 | --- | --- |
-| Fritz!Box PCP | `tailscaled` logs `portmapper: failed to get PCP mapping` every 5 min (~440 a week). PCP is disabled on the FRITZ!Box, but UPnP answers and m920q advertises a stable `116.204.198.109:41641` with external port equal to internal, consistent with the static UDP 41641 forward working. Enabling PCP would only silence the line. The exporter credentials cannot read the FRITZ!Box forward table: `GetGenericPortMappingEntry` returns 713 and the TR-064 port-mapping actions are rejected. |
+| Fritz!Box PCP | `tailscaled` logs `portmapper: failed to get PCP mapping` every 5 min (~440 a week). PCP is disabled on the FRITZ!Box, but UPnP answers and m920q advertises a stable `<WAN IPv4>:41641` with external port equal to internal, consistent with the static UDP 41641 forward working. Enabling PCP would only silence the line. The exporter credentials cannot read the FRITZ!Box forward table: `GetGenericPortMappingEntry` returns 713 and the TR-064 port-mapping actions are rejected. |
 | Redis authentication warning | Both instances are unix-socket-only (`/run/redis-{immich,nextcloud}/redis.sock`); silencing needs `requirepass` plus client rewiring, for two lines a boot. |
 | Intel LMS `failed to open hosts file` / `iamt_watchdog` | Vendored Debian binary against a read-only `/etc/hosts` and an unprovisioned AMT watchdog; seven lines a boot. |
 | ACPI BIOS errors, `spi-nor supply vcc not found` | Firmware and kernel; recorded regardless of loglevel. A BIOS update would not remove the spi-nor line. |

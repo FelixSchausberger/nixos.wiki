@@ -4,32 +4,59 @@ Operational runbook for out-of-band management of the `m920q` (Intel AMT),
 including resurrection and power control from outside the home LAN and while
 the host is powered off (S5).
 
+## Emergency access (short path)
+
+When the m920q is unreachable — host down, wedged, or sitting in an emergency
+shell — work top to bottom. The management engine runs on its own power and
+network, so it answers while the host is off.
+
+1. **Router, from any network.** MyFRITZ! (`https://myfritz.net/`) reaches the
+   FRITZ!Box off-LAN; `http://192.168.178.1` works on the home network. The
+   router can also wake the host (Heimnetz → the m920q → "Computer starten").
+2. **AMT management UI.** `https://<WAN IPv4>:16993` from anywhere, or
+   `https://192.168.178.10:16993` on the LAN (accept the certificate warning).
+   This UI is status and network configuration only — it has no console.
+3. **Serial console (SOL).** `amtterm-m920q` on a fleet host reads the password
+   and CA from sops and lands on the host's `ttyS0` login and the BIOS/ME
+   screens. From off-LAN the same command works once the FRITZ!Box forwards
+   `16995` (Manual Follow-Ups).
+4. **KVM.** The ME's KVM is enabled; drive it with a redirection client
+   (MeshCommander) over the same redirection ports.
+5. **Power.** The AMT power methods below start, stop or cycle the host out of
+   band, independent of the OS.
+
+The dashboard's Access tab carries the same links, but the dashboard runs on
+the m920q, so it is gone exactly when it is needed. The private break-glass note
+is the authoritative copy of the addresses and the AMT password.
+
 ## Topology
 
 | Component | Address | Notes |
 |---|---|---|
-| Fritz!Box edge (WAN v4) | `116.204.198.109` | Static IPv4 on Fonira (AS51184, `116.204.196.0/22`) |
+| Fritz!Box edge (WAN v4) | `<WAN IPv4>` | Static IPv4 on the ISP (Fonira, AS51184) |
 | Fritz!Box LAN | `192.168.178.1` | Home gateway, does the DNAT |
 | m920q host OS | `192.168.178.2` | Shares MAC with the ME |
 | Intel ME (AMT) | `192.168.178.10` | Independent of host power state |
-| Shared MAC | `E8:6A:64:9F:A0:50` | Host NIC and ME are one NIC |
+| Shared MAC | `<ME MAC>` | Host NIC and ME are one NIC |
 
 External ports (Fritz port-share record `landevice3256`, name `m920q-amt`):
 
 | External | Internal | Purpose |
 |---|---|---|
-| `116.204.198.109:41973/tcp` | `192.168.178.10:16992` | WS-Man over HTTP (non-TLS) |
-| `116.204.198.109:16993/tcp` | `192.168.178.10:16993` | WS-Man over TLS (primary path) |
-| `192.168.178.10:16993/tcp` (v6) | `2a02:1748:dd4d:9990::10` | Same, IPv6 |
+| `<WAN IPv4>:41973/tcp` | `192.168.178.10:16992` | WS-Man over HTTP (non-TLS) |
+| `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | WS-Man over TLS (primary path) |
+| `192.168.178.10:16993/tcp` (v6) | `<ME IPv6>` | Same, IPv6 |
+| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL and KVM over TLS (manual follow-up) |
 
 The share targets are derived from the record's `interfaceId ::0:0:0:10`, not
 from `localIpv4` (which is `.2`): a hairpin capture shows DNAT landing on
-`116.204.198.109:63848 -> 192.168.178.10:16992`. On the host, the NIC's ME
+`<WAN IPv4>:63848 -> 192.168.178.10:16992`. On the host, the NIC's ME
 filter delivers `dst-.10` frames to the ME before host RX, so tcpdump and
 `amt_guard` never see them. Local and tailnet access to AMT (`16992`) is
 handled by `lms.service` plus `amt-relay.service` (socat `.2:26992` ->
 `127.0.0.1:16992`) and the `amtfix` nftables table; see the inline comments in
-`hosts/m920q/default.nix` for the design.
+`hosts/m920q/default.nix` for the design. The `16995` SOL/KVM rule is a manual
+follow-up (Manual Follow-Ups), not yet in the record.
 
 ## Talking to the ME over TLS
 
@@ -50,7 +77,7 @@ certificate from the local AMT CA (reissued 2026-09-28, pinned in
 OPENSSL_CONF=legacy-renego.cnf curl \
   --cacert ca.crt --tls-max 1.2 --ciphers 'DEFAULT@SECLEVEL=1' \
   --digest -u "admin:$AMT_PASSWORD" --max-time 12 \
-  'https://116.204.198.109:16993/wsman' -X POST \
+  'https://<WAN IPv4>:16993/wsman' -X POST \
   -H 'Content-Type: application/soap+xml;charset=UTF-8' \
   --data-binary @get.xml -w 'HTTP=%{http_code}\n'
 ```
@@ -59,10 +86,31 @@ Without `OPENSSL_CONF` the handshake fails on renegotiation; without
 `--ciphers DEFAULT@SECLEVEL=1` modern OpenSSL refuses the ME's cipher suite;
 without `--cacert` the CA must be trusted on the client (see below).
 
-Reading `https://116.204.198.109:16993/` (root path) answers `303`, which is a
+Reading `https://<WAN IPv4>:16993/` (root path) answers `303`, which is a
 cheap liveness probe that needs no credentials. After bursts of rapid
 connections the ME can transiently drop a request (`HTTP=000`); retrying after
 a quiet second returns `200`.
+
+## Serial console (SOL) and KVM
+
+The ME serves its console and KVM on the redirection ports; the unencrypted
+`16994` is closed, so both use TLS on `16995`. The redirection listener is
+enabled (`AMT_RedirectionService.ListenerEnabled = true`) and KVM is enabled
+(`CIM_KVMRedirectionSAP.EnabledState` = Enabled but Offline) — both ME-side
+settings, not host state, and they survive host reboots.
+
+Serial console, from a fleet host (reads the password and CA from sops):
+
+```bash
+amtterm-m920q        # -> m920q login: on the host's ttyS0
+```
+
+`amtterm` picks the TLS port once `-C <CA>` is given. SOL also carries the BIOS
+and ME screens, which is the only way to reach the BIOS remotely.
+
+KVM rides the same redirection ports and needs a client that speaks the AMT KVM
+protocol; [MeshCommander](https://www.meshcommander.com/) is the practical one.
+Plain RFB/VNC on port `5900` is not an option: it is unsupported on AMT 12.
 
 ## Power control
 
@@ -126,7 +174,7 @@ healthy, no replay or corruption errors, and only the standing Lenovo ACPI
 Verified on 2026-09-30:
 
 - The ME stays fully reachable on the external path while the host is off.
-  An authenticated WS-Man `Get` over `116.204.198.109:16993` returned
+  An authenticated WS-Man `Get` over `<WAN IPv4>:16993` returned
   HTTP 200 during S5, and a phone on cellular data (no Wi-Fi, no CA
   installed) received the certificate warning at the same URL during S5,
   proving reachability from a real carrier vantage.
@@ -161,7 +209,7 @@ record:
   minutes of observation across reboots and power cycles.
 
 Tailscale does not need a Fritz!Box share at all: with zero rules and zero
-mappings, `tailscale ping m920q` answers `direct 116.204.198.109:41641` in
+mappings, `tailscale ping m920q` answers `direct <WAN IPv4>:41641` in
 about 1 ms. Outbound connections from the host leave a NAT pinhole at the
 Fritz!Box that inbound traffic reuses, and LAN peers connect directly. A
 manual Tailscale freigabe is therefore unnecessary and was deliberately not
@@ -169,9 +217,9 @@ re-added after write4 removed it.
 
 ## External reachability: hairpin vs WAN
 
-- Connections originating on the home LAN to `116.204.198.109` are hairpin:
+- Connections originating on the home LAN to `<WAN IPv4>` are hairpin:
   the Fritz!Box SNATs them onto `eno1` (visible in captures as
-  `116.204.198.109:<port> -> 192.168.178.x`). A hairpin PASS says nothing
+  `<WAN IPv4>:<port> -> 192.168.178.x`). A hairpin PASS says nothing
   about the WAN path; only a true WAN source (carrier phone, external
   datacenter) counts.
 - Phone on cellular: PASS twice (host up, and host in S5), no client CA
@@ -194,7 +242,7 @@ Fritz!Box), and report pages display UTC.
 ssh m920q 'systemctl is-system-running; zpool status -x'
 ssh m920q 'systemctl is-active lms amt-relay tailscaled comin'
 # AMT TLS still answers after the host reboot (ME is independent):
-curl ... https://116.204.198.109:16993/   # expect 303/200
+curl ... https://<WAN IPv4>:16993/   # expect 303/200
 ```
 
 Expected: `running`, `all pools are healthy`, all four units `active`.
