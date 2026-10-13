@@ -14,27 +14,32 @@ recur. Each entry gives the symptom, why it matters, and the steps.
 2. **The phone drops off the tailnet** for minutes to hours (63 s to 9318 s
    observed 2026-10-12/13) and returns only when the Tailscale app is opened.
 
-**Root cause 1 (fixed): the tailnet had no global nameservers.** MagicDNS was
-enabled, but the tailnet DNS config carried no resolvers, and Tailscale's
-Android app pins the device-wide DNS to `100.100.100.100`. Its own log said it
-plainly:
+**Root cause 1 (upstream, the same defect as 2): the app's resolver dies with
+the app, and Android keeps sending every app query to it.** While the app is
+healthy, MagicDNS at `100.100.100.100` answers and everything resolves. When
+the app freezes (root cause 2) that resolver stops answering, but Android still
+routes all app DNS to it, so *all* lookups fail and the phone looks like it has
+no internet while raw IP connectivity and the tunnel socket still work (`ping
+example.com` -> unknown host after ~36 s; `ping 8.8.8.8` and the tailnet still
+answer). The tailnet originally carried no global nameservers, so even a healthy
+app returned:
 
 ```
 gojni: dns: resolver: forward: no upstream resolvers set, returning SERVFAIL
 ```
 
-so every non-tailnet lookup failed; Android retried and gave up (`ping
-example.com` -> unknown host after ~36 s) while ICMP to `8.8.8.8` and to the
-tailnet still worked. Turning "Use Tailscale DNS" off restored DNS in ~500 ms,
-confirming it.
+for every non-tailnet name; adding global nameservers fixes that half but cannot
+survive the freeze.
 
-**Fix (Tailscale admin console, once).** DNS page -> add **Global nameservers**
-`1.1.1.1` and `9.9.9.9`, leave **Override local DNS OFF**, and keep MagicDNS on.
-The global nameservers become the upstream for Tailscale's resolver, so both
-MagicDNS names and public names resolve. Override stays off so devices keep
-their local/underlying resolvers (corporate `pdts.at`, home AdGuard, carrier
-DNS); enabling it would force every tailnet device through `1.1.1.1`/`9.9.9.9`
-and break those.
+**Fix: do not route the phone's DNS through Tailscale.** Turn **"Use Tailscale
+DNS" off** in the app. Android then uses the underlying network's resolver on
+every network, so a freeze can no longer take the internet down. MagicDNS names
+stop resolving and come from the phone's repo-managed `/etc/hosts` instead
+(`droid/default.nix`, fed by the `tailnetIp` field in `lib/hosts.nix`), and ad
+blocking moves to **Android's Private DNS** (see the steps). The tailnet keeps
+**Override local DNS off** so the servers continue to use AdGuard; the public
+global nameservers added while diagnosing are unused once Override is off and
+can be removed.
 
 **Root cause 2 (upstream): Android freezes the app and the VpnService stops
 answering.** The phone is already battery-unrestricted (`com.tailscale.ipn` is
@@ -56,7 +61,12 @@ opened (or unfrozen).
 3. Settings -> Apps -> ntfy -> App battery usage -> **Unrestricted**. The phone
    subscribes to the external ntfy.sh topic, so alerts arrive even when the
    tunnel is down.
-4. Leave "Use Tailscale DNS" on, now that the tailnet has upstream resolvers.
+4. Tailscale -> Settings -> turn **"Use Tailscale DNS" off**. The phone must
+   not depend on the app's resolver, which dies whenever the app freezes.
+5. Settings -> Network & internet -> **Private DNS** -> "Private DNS provider
+   hostname" -> `dns.adguard-dns.com`. That keeps ad blocking on every network
+   without involving Tailscale. Where a network blocks DNS-over-TLS (port 853),
+   fall back to **Automatic** so lookups still resolve.
 
 **Verify** from m920q:
 
@@ -72,6 +82,18 @@ Tailscale to restore the tunnel) or **offline** (peer also Offline -> no
 internet, or the client is not running). Alerts go to the external ntfy.sh
 topic first, so they do not depend on the phone's tunnel; delivery is assumed,
 because the only proof would be an ack from the phone and there is none.
+
+With "Use Tailscale DNS" off, the phone's own resolution is independent of the
+tunnel: `ping example.com` and `ping m920q` keep working while the monitor shows
+the peer wedged.
+
+**Ad-blocking scope.** AdGuard (LAN `192.168.178.2`, tailnet `100.105.37.12`)
+and AdGuard DNS block third-party ad and tracker domains. They cannot block ads
+served from the same domains as the content - the YouTube and Instagram in-app
+ads are the common cases - because there is no separate domain to block; those
+need client-side tools (ReVanced, a browser with uBlock Origin). AdGuard's
+blocklists and DNSSEC validation are declared in
+`modules/system/homelab/adguardhome.nix`.
 
 **Rejected alternative.** Running `tailscaled` inside `droid/` (nix-on-droid).
 Android grants no TUN device without root, so it would run in
