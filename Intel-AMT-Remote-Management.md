@@ -16,10 +16,10 @@ network, so it answers while the host is off.
 2. **AMT management UI.** `https://<WAN IPv4>:16993` from anywhere, or
    `https://192.168.178.10:16993` on the LAN (accept the certificate warning).
    This UI is status and network configuration only — it has no console.
-3. **Serial console (SOL).** `amtterm-m920q` on a fleet host reads the password
+3. **Serial console (SOL).** `amtterm-m920q` on a LAN host reads the password
    and CA from sops and lands on the host's `ttyS0` login and the BIOS/ME
-   screens. From off-LAN the same command works once the FRITZ!Box forwards
-   `16995` (Manual Follow-Ups).
+   screens. Off-LAN, run it on the desktop as a jump host (wake it first if
+   needed); the ME answers the redirection listener on the LAN only.
 4. **KVM.** The ME's KVM is enabled; drive it with a redirection client
    (MeshCommander) over the same redirection ports.
 5. **Power.** The AMT power methods below start, stop or cycle the host out of
@@ -43,9 +43,9 @@ External ports (Fritz port-share record `landevice3256`, name `m920q-amt`):
 
 | External | Internal | Purpose |
 |---|---|---|
-| `<WAN IPv4>:41973/tcp` | `192.168.178.10:16992` | WS-Man over HTTP (non-TLS) |
-| `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | WS-Man over TLS (management UI) |
-| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL and KVM over TLS |
+| `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | Management UI over TLS (works from the WAN) |
+| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL/KVM over TLS — LAN only in practice |
+| `<WAN IPv4>:41973/tcp` | `192.168.178.10:16992` | Dead: AMT 12 dropped the unsecure `16992` |
 
 The share targets are derived from the record's `interfaceId ::0:0:0:10`, not
 from `localIpv4` (which is `.2`): a hairpin capture shows DNAT landing on
@@ -57,6 +57,11 @@ handled by `lms.service` plus `amt-relay.service` (socat `.2:26992` ->
 `hosts/m920q/default.nix` for the design. The record carries only IPv4 rules:
 the ISP-delegated IPv6 /64 rotates, which moves the ME's address and stales the
 certificate's IPv6 SAN, so the IPv6 path is deliberately unmaintained.
+
+The ME answers only the TLS ports to network clients: AMT 12 dropped the
+unsecure `16992`/`16994`, so the `41973` rule can never work. The redirection
+listener (`16995`) answers LAN peers but not WAN-sourced connections, so
+off-LAN SOL and KVM run through a LAN jump host rather than the WAN rule.
 
 ## Talking to the ME over TLS
 
@@ -204,9 +209,11 @@ record:
   shows the old value. `interfaceId`, by contrast, is writable (write3 used
   it to pin `::0:0:0:10`).
 - The record carries three IPv4 rules (AMT 41973, AMT-TLS 16993, AMT-SOL/KVM
-  16995), `allow_pcp_and_upnp=false`, `upnp_count=0`, and the
-  Fritz-global PCP setting is disabled. Nothing has resurrected in over 20
-  minutes of observation across reboots and power cycles.
+  16995); only `16993` reaches the ME from the WAN, `41973` targets the
+  unsupported `16992`, and `16995` answers LAN peers only.
+  `allow_pcp_and_upnp=false`, `upnp_count=0`, and the Fritz-global PCP setting
+  is disabled. Nothing has resurrected in over 20 minutes of observation across
+  reboots and power cycles.
 
 Tailscale does not need a Fritz!Box share at all: with zero rules and zero
 mappings, `tailscale ping m920q` answers `direct <WAN IPv4>:41641` in
