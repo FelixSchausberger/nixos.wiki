@@ -11,11 +11,24 @@ outages (5240 s on 2026-10-12, 836 s on 2026-10-13) and m920q's ntfy instance
 reports `ntfy_subscribers_total 0`, so alerts reach the homelab but not the
 phone.
 
-**Diagnosis.** The phone's node key never expires (`KeyExpiry: null` in
-`tailscale status --json`), and m920q's daemon and NAT mapping are healthy, so
-the drops are Android power management suspending the Tailscale VpnService and
-the ntfy app under Doze. This is normal behaviour for the official Android apps,
-not a tailnet fault, and the flake cannot fix it.
+**Diagnosis.** The phone's node key never expires (`KeyExpiry: null`), m920q's
+daemon and NAT mapping are healthy, and no peer advertises exit-node capability,
+so this is not homelab-side routing or DNS: the phone's Tailscale daemon is gone
+(the control plane also reports it offline) and only an app restart brings it
+back. Two open upstream defects match exactly: tailscale/tailscale#15736
+("Android 15: Always on VPN drops after 30-120 minutes", open) and Google
+issuetracker 421945090 (Android 15 `ConnectivityService` data-stall
+re-evaluation drops the tunnel while the UI still shows connected). The flake
+cannot fix either.
+
+**Separate, unresolved.** Enabling Tailscale on the phone is also reported to
+kill its internet entirely, which is why it currently stays off. The classic
+cause (a tailnet *Override local DNS* pointing at an unreachable global
+nameserver) does *not* apply here: `tailscale debug netmap` shows the tailnet
+has no global nameservers and routes only `.ts.net` through Tailscale's own
+resolvers, and no peer offers an exit node. Root-causing this needs phone-side
+evidence (`adb logcat` while toggling the VPN, plus `tailscale netcheck` from
+the phone) and is the subject of the open transport investigation.
 
 **Steps** (on the phone, once):
 
@@ -60,16 +73,41 @@ it:
 ssh pixel        # MagicDNS pixel-9a, port 8022
 ```
 
-nix-on-droid has no service manager, so sshd is started by hand and runs in the
-foreground for as long as the app holds a wake lock:
+nix-on-droid has no service manager, and its boot receiver only resets shell
+counters (the `~/.termux/boot` hook belongs to the separate Termux:Boot plugin,
+which does not apply to `com.termux.nix`), so sshd is started by hand and runs
+in the foreground while the app holds a wake lock:
 
 ```bash
 sshd-start       # takes termux-wake-lock, then execs sshd -D on 8022
 ```
 
-It dies with the app, so a phone reboot or an app eviction ends the session.
-Reconnecting means opening the app and running `sshd-start` again; the phone
-also has to be on the tailnet for `pixel-9a` to resolve.
+`sshd-start` is idempotent (it returns immediately when 8022 is already
+listening), so a repeat run or a shell hook is harmless. It dies with the app: a
+reboot, an app eviction, or Android's phantom-process trimming ends it, and
+reconnecting means opening the app and running `sshd-start` again. The phone
+also has to be on the tailnet for `pixel-9a` to resolve. The homelab-to-phone
+direction is best-effort by construction; the phone-to-homelab direction does
+not depend on it.
+
+### Rebuilding the phone
+
+`nix-on-droid switch` has to resolve its flake reference: run it from a clone
+(`cd ~/nixos && nix-on-droid switch --flake .#phone`) or without one
+(`nix-on-droid switch --flake github:FelixSchausberger/nixos#phone`). Both fetch
+flake inputs over the network, so a broken resolver aborts the switch with
+"Resolving timed out after 5000 milliseconds".
+
+nix-on-droid is rootless — `/etc/resolv.conf` cannot be edited and `sudo` does
+not exist — so the forced resolver in `droid/default.nix` carries
+`options timeout:1 attempts:1`: a blackholed MagicDNS address then costs about a
+second instead of stalling past the fetch timeout. To bootstrap a phone whose
+config predates that line, override the resolver options for the one command:
+
+```bash
+cd ~/nixos
+RES_OPTIONS="timeout:1 attempts:1" nix-on-droid switch --flake .#phone
+```
 
 ## Jellyfin metadata savers
 
