@@ -10,6 +10,7 @@ Welcome to the documentation wiki for this NixOS and Home Manager configuration.
 
 ### Operations
 - **[Emergency Recovery](Emergency-Recovery)** - System recovery procedures and troubleshooting
+- **[Manual Follow-Ups](Manual-Follow-Ups)** - Device-side settings and recurring repairs the flake cannot manage
 - **[Intel AMT Remote Management](Intel-AMT-Remote-Management)** - Out-of-band access, power control, and S5 resurrection of the m920q
 - **[Test Coverage Research](Test-Coverage-Research)** - State of the art and future directions for NixOS configuration testing coverage
 
@@ -54,6 +55,7 @@ The wiki only contains operational runbooks that are hard to keep inline:
 
 - **Installation** for machine setup and provisioning
 - **Emergency Recovery** for lockout and repair workflows
+- **Manual Follow-Ups** for device-side settings and repairs that recur
 - **Secret Management** for sops-nix key and secret operations
 - **Intel AMT Remote Management** for out-of-band access and power control
 

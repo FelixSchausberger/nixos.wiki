@@ -1,0 +1,103 @@
+# Manual Follow-Ups
+
+Settings and one-off repairs that live outside the flake: device configuration
+the repository cannot manage declaratively, plus problems that are expected to
+recur. Each entry gives the symptom, why it matters, and the steps.
+
+## Phone (pixel-9a) tailnet reliability
+
+**Symptom.** `tailscale-peer-monitor` on m920q records multi-minute phone
+outages (5240 s on 2026-10-12, 836 s on 2026-10-13) and m920q's ntfy instance
+reports `ntfy_subscribers_total 0`, so alerts reach the homelab but not the
+phone.
+
+**Diagnosis.** The phone's node key never expires (`KeyExpiry: null` in
+`tailscale status --json`), and m920q's daemon and NAT mapping are healthy, so
+the drops are Android power management suspending the Tailscale VpnService and
+the ntfy app under Doze. This is normal behaviour for the official Android apps,
+not a tailnet fault, and the flake cannot fix it.
+
+**Steps** (on the phone, once):
+
+1. Settings → Apps → Tailscale → App battery usage → **Unrestricted**.
+2. Settings → Network & internet → VPN → Tailscale → enable **Always-on VPN**.
+   Android then holds and restarts the VpnService across Doze, network changes
+   and reboots. Leave **Block connections without VPN** off: it locks the phone
+   out of the network whenever the tunnel cannot come up.
+3. Settings → Apps → ntfy → App battery usage → **Unrestricted**; without it the
+   subscription is dropped and the subscriber gauge stays at 0.
+4. For both apps, allow background data under Mobile network and Wi-Fi, and
+   disable "Pause app activity if unused" where the firmware offers it.
+
+**Verify** from m920q:
+
+```bash
+journalctl -u tailscale-peer-monitor -f   # expect "reachable", not "probe failed"
+curl -s http://127.0.0.1:2586/metrics | grep ^ntfy_subscribers   # expect >= 1
+```
+
+**Rejected alternative.** Running `tailscaled` inside `droid/` (nix-on-droid).
+Android grants no TUN device without root, so it would run in
+userspace-networking mode and expose only a SOCKS5/HTTP proxy that every client
+must opt into; Termux is also killed without a wake lock. It would not restore
+MagicDNS or ntfy delivery and would duplicate the app's VPN. The nix-on-droid
+environment stays scoped to the terminal workflow (ssh, mosh, zellij).
+
+## Jellyfin metadata savers
+
+**Symptom.** `jellyfin.service` logs `Access to the path
+'/per/mnt/data/media/music/<album>/album.nfo' is denied`, about nine events a
+week.
+
+**Diagnosis.** The media tree grants `jellyfin:r-x` by design
+(`modules/system/homelab/jellyfin.nix`), but the Music library has the NFO
+metadata saver enabled, so Jellyfin tries to write `album.nfo` into the album
+directories.
+
+**Fix** (preferred; keeps the library read-only). Jellyfin → Dashboard →
+Libraries → Music → disable the **NFO** metadata saver and **Save artwork into
+media folders**. Keep reading NFOs enabled if existing files should be honoured;
+metadata then lives in Jellyfin's own state directory.
+
+**Alternative** (let Jellyfin own the NFOs): grant write in the media ACL —
+change `u:jellyfin:rX` to `u:jellyfin:rwX` in the media-root ACL in
+`modules/system/homelab/jellyfin.nix`. That is a repository change; the module is
+the authoritative place, not the live filesystem.
+
+**Verify.** The `is denied` count stops growing after the next library scan.
+
+## PostgreSQL collation version mismatch
+
+**Symptom.** Every database connection logs `WARNING: database "<db>" has a
+collation version mismatch`; this flooded the journal (~27k lines a week) until
+2026-10-13.
+
+**Cause.** The cluster was created under one glibc collation version and the
+system moved on (2.42 → 2.44). It returns after any glibc or nixpkgs bump and
+needs the same one-off treatment.
+
+**Steps:**
+
+```bash
+sudo -u postgres psql -Atc \
+  "SELECT datname, datcollversion FROM pg_database ORDER BY datname"
+# For every database whose datcollversion differs from the system's:
+sudo -u postgres psql -d <db> -c "REINDEX DATABASE \"<db>\""
+sudo -u postgres psql -c "ALTER DATABASE \"<db>\" REFRESH COLLATION VERSION"
+```
+
+REINDEX first (rebuilds indexes under the new collation), then REFRESH (records
+the new version and stops the warning). `template1` matters too: it is the
+template for future databases.
+
+## Checked, no action
+
+| Item | Finding |
+| --- | --- |
+| Fritz!Box PCP | `tailscaled` logs `portmapper: failed to get PCP mapping` every 5 min (~440 a week). PCP is disabled on the FRITZ!Box, but UPnP answers and m920q advertises a stable `116.204.198.109:41641` with external port equal to internal, consistent with the static UDP 41641 forward working. Enabling PCP would only silence the line. The exporter credentials cannot read the FRITZ!Box forward table: `GetGenericPortMappingEntry` returns 713 and the TR-064 port-mapping actions are rejected. |
+| Redis authentication warning | Both instances are unix-socket-only (`/run/redis-{immich,nextcloud}/redis.sock`); silencing needs `requirepass` plus client rewiring, for two lines a boot. |
+| Intel LMS `failed to open hosts file` / `iamt_watchdog` | Vendored Debian binary against a read-only `/etc/hosts` and an unprovisioned AMT watchdog; seven lines a boot. |
+| ACPI BIOS errors, `spi-nor supply vcc not found` | Firmware and kernel; recorded regardless of loglevel. A BIOS update would not remove the spi-nor line. |
+| systemd `Failed to adjust io pressure threshold` | User manager, benign. |
+| tailscaled `http: proxy error: context canceled` | Its own HTTP proxy reporting a client abort. |
+| determinate-nixd `Unparsed Nix daemon log line` | About 3k a week, internal to determinate-nixd, no configuration lever. Worth watching upstream. |
