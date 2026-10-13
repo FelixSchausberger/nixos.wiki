@@ -43,6 +43,34 @@ must opt into; Termux is also killed without a wake lock. It would not restore
 MagicDNS or ntfy delivery and would duplicate the app's VPN. The nix-on-droid
 environment stays scoped to the terminal workflow (ssh, mosh, zellij).
 
+### SSH access to the phone
+
+`droid/default.nix` serves sshd from inside the nix-on-droid environment, so the
+tailnet reaches the phone like any other host rather than only phone-to-homelab.
+It listens on 8022 (Android reserves ports below 1024 for root) and logs in as
+`nix-on-droid`, the environment's single account. `~/.ssh/authorized_keys` is
+written from the same key list the NixOS hosts authorize
+(`lib/ssh-keys.nix`), and the host key is generated once under `~/sshd` and kept
+across switches.
+
+From a fleet host, the `Host pixel` entry in `modules/home/tui/git.nix` covers
+it:
+
+```bash
+ssh pixel        # MagicDNS pixel-9a, port 8022
+```
+
+nix-on-droid has no service manager, so sshd is started by hand and runs in the
+foreground for as long as the app holds a wake lock:
+
+```bash
+sshd-start       # takes termux-wake-lock, then execs sshd -D on 8022
+```
+
+It dies with the app, so a phone reboot or an app eviction ends the session.
+Reconnecting means opening the app and running `sshd-start` again; the phone
+also has to be on the tailnet for `pixel-9a` to resolve.
+
 ## Jellyfin metadata savers
 
 **Symptom.** `jellyfin.service` logs `Access to the path
