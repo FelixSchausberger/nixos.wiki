@@ -6,48 +6,72 @@ recur. Each entry gives the symptom, why it matters, and the steps.
 
 ## Phone (pixel-9a) tailnet reliability
 
-**Symptom.** `tailscale-peer-monitor` on m920q records multi-minute phone
-outages (5240 s on 2026-10-12, 836 s on 2026-10-13) and m920q's ntfy instance
-reports `ntfy_subscribers_total 0`, so alerts reach the homelab but not the
-phone.
+**Symptoms.** Two distinct failures, both now understood:
 
-**Diagnosis.** The phone's node key never expires (`KeyExpiry: null`), m920q's
-daemon and NAT mapping are healthy, and no peer advertises exit-node capability,
-so this is not homelab-side routing or DNS: the phone's Tailscale daemon is gone
-(the control plane also reports it offline) and only an app restart brings it
-back. Two open upstream defects match exactly: tailscale/tailscale#15736
-("Android 15: Always on VPN drops after 30-120 minutes", open) and Google
-issuetracker 421945090 (Android 15 `ConnectivityService` data-stall
-re-evaluation drops the tunnel while the UI still shows connected). The flake
-cannot fix either.
+1. **Enabling Tailscale kills the phone's internet.** Every Android app loses
+   DNS while the tunnel is up; raw IP connectivity still works, so it looks
+   like "no internet".
+2. **The phone drops off the tailnet** for minutes to hours (63 s to 9318 s
+   observed 2026-10-12/13) and returns only when the Tailscale app is opened.
 
-**Separate, unresolved.** Enabling Tailscale on the phone is also reported to
-kill its internet entirely, which is why it currently stays off. The classic
-cause (a tailnet *Override local DNS* pointing at an unreachable global
-nameserver) does *not* apply here: `tailscale debug netmap` shows the tailnet
-has no global nameservers and routes only `.ts.net` through Tailscale's own
-resolvers, and no peer offers an exit node. Root-causing this needs phone-side
-evidence (`adb logcat` while toggling the VPN, plus `tailscale netcheck` from
-the phone) and is the subject of the open transport investigation.
+**Root cause 1 (fixed): the tailnet had no global nameservers.** MagicDNS was
+enabled, but the tailnet DNS config carried no resolvers, and Tailscale's
+Android app pins the device-wide DNS to `100.100.100.100`. Its own log said it
+plainly:
+
+```
+gojni: dns: resolver: forward: no upstream resolvers set, returning SERVFAIL
+```
+
+so every non-tailnet lookup failed; Android retried and gave up (`ping
+example.com` -> unknown host after ~36 s) while ICMP to `8.8.8.8` and to the
+tailnet still worked. Turning "Use Tailscale DNS" off restored DNS in ~500 ms,
+confirming it.
+
+**Fix (Tailscale admin console, once).** DNS page -> add **Global nameservers**
+`1.1.1.1` and `9.9.9.9`, leave **Override local DNS OFF**, and keep MagicDNS on.
+The global nameservers become the upstream for Tailscale's resolver, so both
+MagicDNS names and public names resolve. Override stays off so devices keep
+their local/underlying resolvers (corporate `pdts.at`, home AdGuard, carrier
+DNS); enabling it would force every tailnet device through `1.1.1.1`/`9.9.9.9`
+and break those.
+
+**Root cause 2 (upstream): Android freezes the app and the VpnService stops
+answering.** The phone is already battery-unrestricted (`com.tailscale.ipn` is
+in the deviceidle whitelist) and always-on VPN is set, so Doze is not the
+cause. Recovery coincides with the app being un-frozen and its foreground
+service restarted (`am_unfreeze: com.tailscale.ipn` ->
+`am_foreground_service_start: com.tailscale.ipn/.IPNService`), and the control
+plane keeps reporting the peer **Online** while pings go unanswered for hours.
+Two open upstream defects match: tailscale/tailscale#15736 and Google
+issuetracker 421945090. The flake cannot fix this; recovery needs the app to be
+opened (or unfrozen).
 
 **Steps** (on the phone, once):
 
-1. Settings → Apps → Tailscale → App battery usage → **Unrestricted**.
-2. Settings → Network & internet → VPN → Tailscale → enable **Always-on VPN**.
-   Android then holds and restarts the VpnService across Doze, network changes
-   and reboots. Leave **Block connections without VPN** off: it locks the phone
-   out of the network whenever the tunnel cannot come up.
-3. Settings → Apps → ntfy → App battery usage → **Unrestricted**; without it the
-   subscription is dropped and the subscriber gauge stays at 0.
-4. For both apps, allow background data under Mobile network and Wi-Fi, and
-   disable "Pause app activity if unused" where the firmware offers it.
+1. Settings -> Apps -> Tailscale -> App battery usage -> **Unrestricted**.
+2. Settings -> Network & internet -> VPN -> Tailscale -> enable **Always-on
+   VPN**. Leave **Block connections without VPN** off: it locks the phone out
+   of the network whenever the tunnel cannot come up.
+3. Settings -> Apps -> ntfy -> App battery usage -> **Unrestricted**. The phone
+   subscribes to the external ntfy.sh topic, so alerts arrive even when the
+   tunnel is down.
+4. Leave "Use Tailscale DNS" on, now that the tailnet has upstream resolvers.
 
 **Verify** from m920q:
 
 ```bash
-journalctl -u tailscale-peer-monitor -f   # expect "reachable", not "probe failed"
-curl -s http://127.0.0.1:2586/metrics | grep ^ntfy_subscribers   # expect >= 1
+journalctl -u tailscale-peer-monitor -f     # one line per transition
+systemctl list-timers tailscale-peer-monitor.timer   # 30 s interval
 ```
+
+The monitor probes every 30 s and reports an outage after two failures, so a
+drop is alerted within a minute. It classifies the failure from the control
+plane's own view: **wedged** (peer still Online -> the app is frozen; open
+Tailscale to restore the tunnel) or **offline** (peer also Offline -> no
+internet, or the client is not running). Alerts go to the external ntfy.sh
+topic first, so they do not depend on the phone's tunnel; delivery is assumed,
+because the only proof would be an ack from the phone and there is none.
 
 **Rejected alternative.** Running `tailscaled` inside `droid/` (nix-on-droid).
 Android grants no TUN device without root, so it would run in
