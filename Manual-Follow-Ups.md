@@ -90,6 +90,11 @@ also has to be on the tailnet for `pixel-9a` to resolve. The homelab-to-phone
 direction is best-effort by construction; the phone-to-homelab direction does
 not depend on it.
 
+The nix profile is on `PATH` in non-interactive sessions too (fish `shellInit`
+in `droid/home.nix`), so `ssh pixel sshd-start` works without an interactive
+shell — sshd runs `fish -c <cmd>` for a remote command, which reads
+`config.fish` but skips `~/.profile` and the session init.
+
 ### Rebuilding the phone
 
 `nix-on-droid switch` has to resolve its flake reference: run it from a clone
