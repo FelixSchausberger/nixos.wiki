@@ -44,9 +44,8 @@ External ports (Fritz port-share record `landevice3256`, name `m920q-amt`):
 | External | Internal | Purpose |
 |---|---|---|
 | `<WAN IPv4>:41973/tcp` | `192.168.178.10:16992` | WS-Man over HTTP (non-TLS) |
-| `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | WS-Man over TLS (primary path) |
-| `192.168.178.10:16993/tcp` (v6) | `<ME IPv6>` | Same, IPv6 |
-| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL and KVM over TLS (manual follow-up) |
+| `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | WS-Man over TLS (management UI) |
+| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL and KVM over TLS |
 
 The share targets are derived from the record's `interfaceId ::0:0:0:10`, not
 from `localIpv4` (which is `.2`): a hairpin capture shows DNAT landing on
@@ -55,8 +54,9 @@ filter delivers `dst-.10` frames to the ME before host RX, so tcpdump and
 `amt_guard` never see them. Local and tailnet access to AMT (`16992`) is
 handled by `lms.service` plus `amt-relay.service` (socat `.2:26992` ->
 `127.0.0.1:16992`) and the `amtfix` nftables table; see the inline comments in
-`hosts/m920q/default.nix` for the design. The `16995` SOL/KVM rule is a manual
-follow-up (Manual Follow-Ups), not yet in the record.
+`hosts/m920q/default.nix` for the design. The record carries only IPv4 rules:
+the ISP-delegated IPv6 /64 rotates, which moves the ME's address and stales the
+certificate's IPv6 SAN, so the IPv6 path is deliberately unmaintained.
 
 ## Talking to the ME over TLS
 
@@ -203,8 +203,8 @@ record:
   `port_edit`: a post that changes it returns `edify state=ok` but re-reading
   shows the old value. `interfaceId`, by contrast, is writable (write3 used
   it to pin `::0:0:0:10`).
-- The record carries exactly three rules (AMT 41973, AMT-TLS 16993,
-  AMT-TLS 16993 v6), `allow_pcp_and_upnp=false`, `upnp_count=0`, and the
+- The record carries three IPv4 rules (AMT 41973, AMT-TLS 16993, AMT-SOL/KVM
+  16995), `allow_pcp_and_upnp=false`, `upnp_count=0`, and the
   Fritz-global PCP setting is disabled. Nothing has resurrected in over 20
   minutes of observation across reboots and power cycles.
 

@@ -190,13 +190,18 @@ for p in 16993 16995; do nc -z -w3 192.168.178.10 $p; done   # both open
 ```
 
 **Remote (off-LAN) SOL and KVM.** The FRITZ!Box forwards `16993` (the management
-UI) but not `16995`, so SOL and KVM are LAN-only. Add a
-`16995/tcp -> 192.168.178.10:16995` rule to the existing port-share record
-(`landevice3256`, `m920q-amt`); the record already carries the host and ME
-identity and a second record cannot be created (the MAC and IP are in use).
-The exporter's TR-064 user cannot read or write the forward table, so this is
-done in the router UI (Heimnetz → Netzwerk → the m920q → Portfreigaben).
-Probing a share wakes the host after about two minutes.
+UI) but not `16995`, so SOL and KVM are LAN-only. In the router UI (Heimnetz →
+Netzwerk → the m920q → Portfreigaben), on the existing record (`landevice3256`,
+`m920q-amt`):
+
+- add `16995/tcp -> 192.168.178.10:16995`, named `AMT SOL/KVM` (IPv4 only);
+- remove the IPv6 `16993` rule: the delegated /64 rotates, so the ME's IPv6
+  address and the certificate SAN go stale and the path is unmaintained.
+
+The record already carries the host and ME identity and a second record cannot
+be created (the MAC and IP are in use). The exporter's TR-064 user cannot read
+or write the forward table, so this is done in the router UI. Probing a share
+wakes the host after about two minutes.
 
 ## Checked, no action
 
