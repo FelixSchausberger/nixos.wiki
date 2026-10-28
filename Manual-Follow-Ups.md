@@ -260,7 +260,7 @@ a second device record cannot be created (shared MAC in use), so the single
 record's binding is the one thing to keep straight; the `prometheus` TR-064
 user cannot read or write the forward table, so edits happen in the router UI.
 Monitoring: the `amt_tcp` blackbox probe (job `blackbox-amt`, in
-`monitoring.nix`, on the m920q) probes `116.204.198.109:16995` and
+`monitoring.nix`, on the m920q) probes `<WAN IPv4>:16995` and
 `:16993` through the same rule resolution and fires the `AmtWanDown` alert
 with the recovery instructions in its description.
 
