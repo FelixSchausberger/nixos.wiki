@@ -18,8 +18,8 @@ network, so it answers while the host is off.
    This UI is status and network configuration only — it has no console.
 3. **Serial console (SOL).** `amtterm-m920q` on a LAN host reads the password
    and CA from sops and lands on the host's `ttyS0` login and the BIOS/ME
-   screens. Off-LAN, run it on the desktop as a jump host (wake it first if
-   needed); the ME answers the redirection listener on the LAN only.
+   screens. Over the WAN, `amtterm -C ca.crt -u admin <WAN IPv4> 16995` — the
+   redirection listener is served through the FRITZ!Box DNAT.
 4. **KVM.** The ME's KVM is enabled; drive it with a redirection client
    (MeshCommander) over the same redirection ports.
 5. **Power.** The AMT power methods below start, stop or cycle the host out of
@@ -44,7 +44,7 @@ External ports (Fritz port-share record `landevice3256`, name `m920q-amt`):
 | External | Internal | Purpose |
 |---|---|---|
 | `<WAN IPv4>:16993/tcp` | `192.168.178.10:16993` | Management UI over TLS (works from the WAN) |
-| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL/KVM over TLS — LAN only in practice |
+| `<WAN IPv4>:16995/tcp` | `192.168.178.10:16995` | SOL/KVM over TLS (works from the WAN) |
 | `<WAN IPv4>:41973/tcp` | `192.168.178.10:16992` | Dead: AMT 12 dropped the unsecure `16992` |
 
 The share targets are derived from the record's `interfaceId ::0:0:0:10`, not
@@ -59,9 +59,35 @@ the ISP-delegated IPv6 /64 rotates, which moves the ME's address and stales the
 certificate's IPv6 SAN, so the IPv6 path is deliberately unmaintained.
 
 The ME answers only the TLS ports to network clients: AMT 12 dropped the
-unsecure `16992`/`16994`, so the `41973` rule can never work. The redirection
-listener (`16995`) answers LAN peers but not WAN-sourced connections, so
-off-LAN SOL and KVM run through a LAN jump host rather than the WAN rule.
+unsecure `16992`/`16994`, so the dead `41973` rule was removed (2026-10-27).
+Both remaining rules (`16993`, `16995`) resolve through the record and reach
+the ME from the WAN.
+
+### Router record binding invariant (the 2026-10-27 incident)
+
+The FRITZ!Box port-share resolves the DNAT to the `m920q-amt` device record's
+current IP. When the ME became ARP-silent at a MEBx exit (2026-10-27), the
+router rebound the record's permanent IPv4 to `192.168.178.2`, and every AMT
+DNAT delivered to the host — which listens on none of the AMT ports — so WAN
+and hairpin went dark while WS-Man over the LMS relay kept answering, with no
+alert. Re-assigning the record's permanent IPv4 to `192.168.178.10`
+(Heimnetz → Netzwerk → `m920q-amt` → IPv4-Einstellungen) restored both WAN
+ports instantly, confirmed with a full SOL session over the WAN IP.
+
+Invariants and recovery, monitored by the `AmtWanDown` alert (the prober runs
+on the m920q; its hairpin follows the same DNAT rule resolution the WAN path
+takes):
+
+- The record's permanent IPv4 stays `192.168.178.10`. Never assign it back
+  to `192.168.178.2`: the rules resolve to the record and would point at the
+  host.
+- Both ports failing at once means the ME's network engine went silent (it
+  can do so after MEBx sessions). Recovery: unplug the power cord for 60 s
+  and boot; afterwards re-check the FRITZ!Box record and re-apply the `.10`
+  assignment if it drifted.
+- `16993` open while `16995` fails means the record binding drifted.
+  Recovery: FRITZ!Box UI, re-assign the permanent IPv4 to
+  `192.168.178.10`.
 
 ## Talking to the ME over TLS
 
@@ -108,6 +134,15 @@ Serial console, from a fleet host (reads the password and CA from sops):
 
 ```bash
 amtterm-m920q        # -> m920q login: on the host's ttyS0
+```
+
+Off-LAN, same handshake against the WAN IP from any host that holds the AMT
+CA and password (the phone stays browser-only — Termux carries no `amtterm`):
+
+```bash
+AMT_PASSWORD=... amtterm -C /tmp/amt_ca.crt -u admin "<WAN IPv4>" 16995
+# or from a tailnet client to the ME's LAN address directly:
+AMT_PASSWORD=... amtterm -C /tmp/amt_ca.crt -u admin 192.168.178.10 16995
 ```
 
 `amtterm` picks the TLS port once `-C <CA>` is given. SOL also carries the BIOS
@@ -208,9 +243,11 @@ record:
   `port_edit`: a post that changes it returns `edify state=ok` but re-reading
   shows the old value. `interfaceId`, by contrast, is writable (write3 used
   it to pin `::0:0:0:10`).
-- The record carries three IPv4 rules (AMT 41973, AMT-TLS 16993, AMT-SOL/KVM
-  16995); only `16993` reaches the ME from the WAN, `41973` targets the
-  unsupported `16992`, and `16995` answers LAN peers only.
+- The record carries two IPv4 rules (AMT-TLS 16993, AMT-SOL/KVM 16995); both
+  reach the ME from the WAN and from hairpin. The dead `41973 -> 16992` rule
+  was removed on 2026-10-27 (AMT 12 dropped the unsecure `16992`). The
+  record's permanent IPv4 must stay `192.168.178.10` (see the record binding
+  invariant above).
   `allow_pcp_and_upnp=false`, `upnp_count=0`, and the Fritz-global PCP setting
   is disabled. Nothing has resurrected in over 20 minutes of observation across
   reboots and power cycles.
@@ -226,9 +263,14 @@ re-added after write4 removed it.
 
 - Connections originating on the home LAN to `<WAN IPv4>` are hairpin:
   the Fritz!Box SNATs them onto `eno1` (visible in captures as
-  `<WAN IPv4>:<port> -> 192.168.178.x`). A hairpin PASS says nothing
-  about the WAN path; only a true WAN source (carrier phone, external
-  datacenter) counts.
+  `<WAN IPv4>:<port> -> 192.168.178.x`). A hairpin PASS does not prove a
+  carrier/WAN vantage, but since the port-share resolves to the device
+  record (not a fixed IP), the hairpin exercises the same DNAT rule
+  resolution an off-LAN client takes — the `amt_tcp` blackbox probe (on the
+  m920q, job `blackbox-amt` in `monitoring.nix`) exploits exactly that to
+  alert `AmtWanDown` when the record binding drifts or the ME goes silent.
+  Byte-level WAN-side filters (e.g. the hosting-ASN drops below) remain
+  outside its view; only a true WAN source counts for that class.
 - Phone on cellular: PASS twice (host up, and host in S5), no client CA
   required to observe the certificate warning.
 - Datacenter sources (check-host nodes) stopped passing on 2026-09-29

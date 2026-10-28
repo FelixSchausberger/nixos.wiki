@@ -235,20 +235,37 @@ amtterm-m920q                       # expect the m920q ttyS0 login prompt
 for p in 16993 16995; do nc -z -w3 192.168.178.10 $p; done   # both open
 ```
 
-**Remote (off-LAN) SOL and KVM.** SOL and KVM are LAN-only in practice: the ME's
-redirection listener (`16995`) answers LAN peers but not WAN-sourced
-connections, so the FRITZ!Box `16995` rule does not deliver them. Reach them
-through a LAN jump host instead — wake the desktop if it is asleep, then run
-`amtterm-m920q` there over the tailnet.
+**Remote (off-LAN) SOL and KVM.** Both work over the WAN through the FRITZ!Box
+DNAT — the rules resolve against the `landevice3256` record's permanent IPv4,
+which must stay `192.168.178.10` (the ME). From any host holding the AMT CA:
 
-The router record (`landevice3256`, `m920q-amt`) carries three IPv4 rules; two
-are dead weight: `41973 -> 16992` targets the port AMT 12 dropped, and
-`16995 -> 16995` never completes from the WAN. Only `16993 -> 16993` (the
-management UI) is useful. The record already carries the host and ME identity
-and a second record cannot be created (the MAC and IP are in use); the
-exporter's TR-064 user cannot read or write the forward table, so edits happen
-in the router UI (Heimnetz → Netzwerk → the m920q → Portfreigaben). Probing a
-share wakes the host after about two minutes.
+```bash
+AMT_PASSWORD=... amtterm -C /tmp/amt_ca.crt -u admin "<WAN IPv4>" 16995
+```
+
+Verified 2026-10-27: a full `amtterm` session over the WAN IP returned
+`CONNECT -> AUTH -> INIT_SOL -> RUN_SOL` (`serial-over-lan redirection ok`),
+and a second session over the LAN IP confirmed the same. The desktop-as-jump-
+host framing is obsolete; it remains a convenience for a fast LAN session after
+a WOL wake.
+
+**Router record binding (2026-10-27 incident).** When the ME became
+ARP-silent at a MEBx exit, the FRITZ!Box rebound the record's permanent IPv4
+to `192.168.178.2` (the host), and every AMT DNAT delivered to a host port
+that listens on nothing — WAN and hairpin went dark while WS-Man over the LMS
+relay kept working, with no alert. Recovery was a UI re-assign of the
+permanent IPv4 back to `.10` (Heimnetz → the `m920q-amt` device →
+IPv4-Einstellungen); it restored both WAN ports instantly. A helper remark:
+a second device record cannot be created (shared MAC in use), so the single
+record's binding is the one thing to keep straight; the `prometheus` TR-064
+user cannot read or write the forward table, so edits happen in the router UI.
+Monitoring: the `amt_tcp` blackbox probe (job `blackbox-amt`, in
+`monitoring.nix`, on the m920q) probes `116.204.198.109:16995` and
+`:16993` through the same rule resolution and fires the `AmtWanDown` alert
+with the recovery instructions in its description.
+
+Probing a share wake the host after about two minutes (see
+[Intel AMT Remote Management](Intel-AMT-Remote-Management), Behavior in S5).
 
 ## Checked, no action
 
