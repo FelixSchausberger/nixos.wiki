@@ -13,10 +13,13 @@ This configuration uses sops-nix for secret management with the following design
 - Version controlled (encrypted content only)
 
 **Encryption Keys:**
-- Age keys derived from SSH keys
-- System-level key: `/per/system/sops-key.txt`
-- Each host has its own age key
-- Keys stored persistently in /per
+- Age keys are derived from SSH keys
+- Each host decrypts with its own SSH host key at
+  `/per/etc/ssh/ssh_host_ed25519_key` (`sops.age.sshKeyPaths` in
+  `modules/system/sops-common.nix`)
+- User secrets are encrypted to the user's age recipient and decrypted by the
+  Home Manager sops module
+- There is no `sops.age.keyFile` and no `/per/system/sops-key.txt`
 
 ## Initial Setup
 
@@ -41,40 +44,49 @@ ssh-to-age -i ~/.ssh/id_ed25519.pub
 # This is your age public key
 ```
 
-### Create System Age Key
+### Register the Host Recipient
+
+Host keys are generated and registered from a dev machine:
 
 ```bash
-# Create directory for system keys
-sudo mkdir -p /per/system
+nix run .#new-host-keys generate <hostname>
+# or, for an already installed host:
+nix run .#new-host-keys backup <hostname> root@<target-ip>
+```
 
-# Convert private SSH key to age private key
-sudo ssh-to-age -i ~/.ssh/id_ed25519 > /per/system/sops-key.txt
+The command writes the age recipient into `.sops.yaml`, rekeys
+`secrets/secrets.yaml`, and stores the private key as the Bitwarden vault item
+`host/<hostname>`. `nix run .#install-remote` plants it at
+`/per/etc/ssh/ssh_host_ed25519_key` during installation.
 
-# Secure permissions
-sudo chmod 600 /per/system/sops-key.txt
-sudo chown root:root /per/system/sops-key.txt
+The first run needs the Bitwarden CLI pointed at the fleet Vaultwarden:
+
+```bash
+nix shell nixpkgs#bitwarden-cli -c bw config server https://m920q.tailf2f0ca.ts.net:8447
 ```
 
 ### Configure .sops.yaml
 
-Edit `.sops.yaml` to add your age public key:
+Add the user's age public key; host recipients are added by `new-host-keys`:
 
 ```yaml
 keys:
   - &user_key age1... # Your age public key from ssh-to-age
+  - &host_key age1... # Added by nix run .#new-host-keys
 
 creation_rules:
   - path_regex: secrets/secrets.yaml$
     key_groups:
       - age:
           - *user_key
+          - *host_key
 ```
 
 ### Initialize Secrets File
 
 ```bash
 # Set age key environment variable
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(ssh-to-age -private-key -i ~/.ssh/id_ed25519)
 
 # Create secrets file
 touch secrets/secrets.yaml
@@ -91,7 +103,7 @@ Edit the secrets file:
 
 ```bash
 # Set age key (if not already set)
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(ssh-to-age -private-key -i ~/.ssh/id_ed25519)
 
 # Edit secrets
 sops secrets/secrets.yaml
@@ -172,20 +184,17 @@ sops edit secrets/secrets.yaml
 
 ### Adding New Recipients
 
-When setting up a new host or user:
+For a host, run `nix run .#new-host-keys generate <hostname>` (or `backup` for
+an installed host), which edits `.sops.yaml` and rekeys in one step.
+
+For a user, convert the public key and add it by hand:
 
 ```bash
-# On new host: generate SSH key
-ssh-keygen -t ed25519 -C "host@example.com"
-
-# Convert to age format
+# Convert public key to age format
 ssh-to-age -i ~/.ssh/id_ed25519.pub
 # Output: age1new... (copy this)
 
-# Add to .sops.yaml
-# Edit .sops.yaml and add new age key
-
-# Re-encrypt secrets for all recipients
+# Add to .sops.yaml, then re-encrypt for all recipients
 sops updatekeys secrets/secrets.yaml
 ```
 
@@ -237,7 +246,7 @@ ssh-to-age -i ~/.ssh/id_ed25519_new.pub
 sops updatekeys secrets/secrets.yaml
 
 # Test with new key
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519_new | ssh-to-age)
+export SOPS_AGE_KEY=$(ssh-to-age -private-key -i ~/.ssh/id_ed25519_new)
 sops secrets/secrets.yaml
 
 # If successful, remove old key from .sops.yaml
@@ -245,16 +254,17 @@ sops secrets/secrets.yaml
 sops updatekeys secrets/secrets.yaml
 ```
 
-### Update System Key
+### Rotate a Host Key
+
+Re-fetch the live host key, replace the vault item, and rekey:
 
 ```bash
-# Update system age key file
-sudo ssh-to-age -i ~/.ssh/id_ed25519_new > /per/system/sops-key.txt
-sudo chmod 600 /per/system/sops-key.txt
-
-# Rebuild system to use new key
-sudo nixos-rebuild switch --flake .
+nix run .#new-host-keys backup <hostname> root@<target-ip> --replace
+sops updatekeys secrets/secrets.yaml
 ```
+
+`new-host-keys` rewrites the host recipient in `.sops.yaml`; the old key stops
+decrypting after the rekey.
 
 ## Troubleshooting
 
@@ -276,15 +286,17 @@ echo $SOPS_AGE_KEY
 cat .sops.yaml
 ```
 
-3. Verify system key file:
+3. Verify the host recipient:
 ```bash
-sudo cat /per/system/sops-key.txt
-# Should contain: AGE-SECRET-KEY-1...
+# The host's age recipient, derived from its SSH host key
+ssh-to-age -i /per/etc/ssh/ssh_host_ed25519_key.pub
+# Compare it with the host_key entry in .sops.yaml
+cat .sops.yaml
 ```
 
 4. Re-export age key:
 ```bash
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(ssh-to-age -private-key -i ~/.ssh/id_ed25519)
 ```
 
 ### Secrets Not Available at Runtime
@@ -306,10 +318,10 @@ systemctl status sops-nix
 journalctl -u sops-nix
 ```
 
-3. Verify system key location:
+3. Verify the host key path:
 ```nix
-# In host configuration
-sops.age.keyFile = "/per/system/sops-key.txt";
+# Shared configuration (modules/system/sops-common.nix)
+sops.age.sshKeyPaths = ["/per/etc/ssh/ssh_host_ed25519_key"];
 ```
 
 4. Rebuild system:
@@ -359,9 +371,9 @@ sops -e /tmp/secrets.yaml > secrets/secrets.yaml
 ### Key Management
 
 1. **Never commit private keys**
-   - Private SSH keys stay in ~/.ssh/
-   - Age private keys in /per/system/
-   - Add to .gitignore if needed
+   - User SSH key stays in `~/.ssh/id_ed25519`
+   - Host SSH key stays at `/per/etc/ssh/ssh_host_ed25519_key`
+   - Bitwarden holds the host key backup as `host/<hostname>`
 
 2. **Use separate keys per environment**
    - Development key for testing

@@ -6,11 +6,16 @@ Complete installation procedures for NixOS with this configuration.
 
 - NixOS installer ISO or live USB
 - Basic familiarity with command line
-- SSH key for GitHub access (for cloning private repositories)
+- SSH key for GitHub access and the sops user secret (the repository is public)
 
 ## Custom Installer ISO (ZFS-ready)
 
-The repo can build a bespoke installer ISO that already contains this flake, ZFS tooling, and the `install-nixos-zfs` workflow. This is the fastest way to deploy new machines because everything is preconfigured for Disko and `/per` paths.
+The repo can build a bespoke installer ISO that already contains this flake, ZFS
+tooling, and the `install-nixos` workflow. Three variants exist:
+`.#installer-iso-minimal` (fast iteration), `.#installer-iso-full` (complete
+recovery environment), and `.#installer-iso-portable` (TUI-only live USB).
+This is the fastest way to deploy new machines because everything is
+preconfigured for Disko and `/per` paths.
 
 1. **Provide SSH keys (optional but recommended)**
    ```bash
@@ -19,48 +24,58 @@ The repo can build a bespoke installer ISO that already contains this flake, ZFS
    The file is gitignored; append multiple keys with `cat >> hosts/installer/authorized_keys`.
 2. **Build the ISO**
    ```bash
-   nix build .#installer-iso
+   nix build .#installer-iso-minimal
+   # or .#installer-iso-full for the recovery environment
    ```
-   The image ends up in `result/iso/nixos-minimal-*.iso`.
+   The image ends up in `result/iso/`.
 3. **Write to USB / attach to hypervisor**
    ```bash
    sudo dd if=result/iso/*.iso of=/dev/sdX bs=4M status=progress conv=fsync
    ```
    Replace `/dev/sdX` with your removable device (or use `balu`, `gnome-disks`, etc.).
 4. **Boot and install**
-   - The live system symlinks the repo to `/per/etc/nixos`, so `install-nixos-zfs` is available immediately.
+   - The live system symlinks the repo to `/per/etc/nixos`, so the installer script is available immediately.
    - SSH is already enabled with the keys from step 1, making remote installs trivial.
-   - Run `install-nixos-zfs` to launch the guided ZFS/Disko installer and follow the prompts to pick the target host/disk.
+   - Run `sudo /per/etc/nixos/tools/scripts/install-nixos` to launch the
+     guided ZFS/Disko installer and follow the prompts to pick the target
+     host/disk.
 
 ## Installation Methods
 
-### Disko Automated Installation (Recommended)
+### Automated Installation (Recommended)
 
-Fastest and most reliable installation using declarative disk management.
-
-**What is disko?** Disko manages disk partitioning, formatting, and mounting declaratively through Nix configuration. This ensures reproducible, documented disk layouts.
-
-#### Install NixOS with Disko
-
-Boot from NixOS installer ISO and run:
+The supported path builds on a dev machine and installs over SSH, so the
+target never needs a manual step:
 
 ```bash
-# Clone repository
-git clone git@github.com:FelixSchausberger/nixos.git
-cd nixos
+nix run .#install-remote desktop <target-ip>
+```
 
+`install-remote` copies the host key from the Bitwarden vault item
+`host/<hostname>` (registered by `nix run .#new-host-keys`), partitions with
+disko, clones the repository to `/per/etc/nixos`, and runs the installer.
+Supported targets are `desktop`, `m920q`, and `surface`; WSL hosts are
+excluded from the disko path.
+
+**What is disko?** Disko manages disk partitioning, formatting, and mounting
+declaratively through Nix configuration. This ensures reproducible, documented
+disk layouts.
+
+#### Disko directly (existing installer image)
+
+If the target already boots a NixOS installer and the flake is checked out:
+
+```bash
 # Identify target disk
 lsblk
 ls -l /dev/disk/by-id/
 
 # Install NixOS with automated partitioning
-# Replace 'desktop' with your host (desktop, surface, portable)
+# Replace 'desktop' with your host (desktop, surface)
 # Replace /dev/nvme0n1 with your target disk
 sudo nix run 'github:nix-community/disko#disko-install' -- \
   --flake '.#desktop' \
   --disk main /dev/nvme0n1
-
-# System is now installed and bootable
 ```
 
 **What this does:**
@@ -90,21 +105,23 @@ Follow the [official NixOS installation guide](https://nixos.org/manual/nixos/st
 5. **Clone repository**: Clone this repo to `/mnt/per/etc/nixos`
 6. **Install**: `nixos-install --flake /mnt/per/etc/nixos#hostname`
 
-#### ZFS with Impermanence (Portable Host)
+#### ZFS with Impermanence (m920q)
 
-The portable host uses ZFS with ephemeral root. Reference guides:
+The server host uses ZFS with ephemeral root. `hosts/portable` is an ISO-only
+recovery image (`.#installer-iso-portable`), not an installable host, and has
+no disko configuration. Reference guides:
 
 **Official documentation:**
 - [OpenZFS: NixOS Root on ZFS](https://openzfs.github.io/openzfs-docs/Getting%20Started/NixOS/index.html)
 - [NixOS installation with opt-in state](https://gist.github.com/Quelklef/e5d0d9ea0c2777db45f0779b9996c94b)
 
-**Using disko (recommended):**
-The `hosts/portable/disko.nix` configuration automates ZFS setup with impermanence:
+**Using disko:**
+`hosts/m920q/disko.nix` automates ZFS setup with impermanence:
 
 ```bash
-# Install portable host with ZFS
+# Install the server host with ZFS
 sudo nix run 'github:nix-community/disko#disko-install' -- \
-  --flake '.#portable' \
+  --flake '.#m920q' \
   --disk main /dev/nvme0n1
 ```
 
@@ -117,7 +134,8 @@ rpool/eyd/
 └── home (persistent, snapshots enabled)
 ```
 
-The `hosts/boot-zfs.nix` module handles automatic root rollback via initrd service.
+The shared `hosts/boot-zfs.nix` module handles automatic root rollback via an
+initrd service.
 
 ## Post-Installation Configuration
 
@@ -197,21 +215,27 @@ ssh-to-age -i ~/.ssh/id_ed25519.pub
 
 #### Configure sops
 
-```bash
-# Add age public key to .sops.yaml
-# Edit .sops.yaml and add your age key to the keys list
+Host secrets decrypt with the host SSH key at
+`/per/etc/ssh/ssh_host_ed25519_key` (`sops.age.sshKeyPaths` in
+`modules/system/sops-common.nix`). There is no `sops.age.keyFile` and no
+`/per/system/sops-key.txt`.
 
-# Create age key file for system
-sudo mkdir -p /per/system
-sudo ssh-to-age -i ~/.ssh/id_ed25519 > /per/system/sops-key.txt
-sudo chmod 600 /per/system/sops-key.txt
+Register a new host recipient from a dev machine:
+
+```bash
+nix run .#new-host-keys generate <hostname>
+# or, for an already installed host:
+nix run .#new-host-keys backup <hostname> root@<target-ip>
 ```
+
+The user recipient is the age key derived from `~/.ssh/id_ed25519.pub`; keep
+it in `.sops.yaml`.
 
 #### Initialize Secrets
 
 ```bash
 # Set age key environment variable
-export SOPS_AGE_KEY=$(cat ~/.ssh/id_ed25519 | ssh-to-age)
+export SOPS_AGE_KEY=$(ssh-to-age -private-key -i ~/.ssh/id_ed25519)
 
 # Create secrets file if it doesn't exist
 touch secrets/secrets.yaml
@@ -254,17 +278,18 @@ ls -l /run/secrets/
 
 ## VM Testing
 
-Test configurations in virtual machines before physical deployment.
+Test configurations in virtual machines before physical deployment. Every
+entry in `tests-vm/default.nix` becomes `packages.test-<name>`.
 
 ```bash
-# Build VM for specific host
-nix run .#vm-desktop
-nix run .#vm-portable
-nix run .#vm-surface
-nix run .#vm-hp-probook-wsl
+# Build and run one integration test
+just test-vm caddy-proxy
 
-# VM will boot in QEMU window
-# Test configuration changes safely
+# Run every VM test
+just test-vm-all
+
+# Or build the derivation directly
+nix build .#packages.x86_64-linux.test-caddy-proxy -L
 ```
 
 ## Troubleshooting
@@ -274,7 +299,8 @@ nix run .#vm-hp-probook-wsl
 If system fails to boot:
 
 1. Boot with kernel parameter: `systemd.unit=rescue.target`
-2. Check bootloader configuration in `hosts/hostname/boot-zfs.nix`
+2. Check the bootloader configuration in `hosts/boot-zfs.nix` and the host's
+   `hosts/<hostname>/default.nix`
 3. Verify ZFS pool imports correctly: `zpool import -f`
 4. Check emergency recovery: [Emergency Recovery](Emergency-Recovery)
 
@@ -294,8 +320,8 @@ sudo nixos-generate-config --show-hardware-config
 
 If secrets fail to decrypt:
 
-1. Verify sops-key.txt exists: `/per/system/sops-key.txt`
-2. Check .sops.yaml has correct age keys
+1. Verify the host key exists: `/per/etc/ssh/ssh_host_ed25519_key.pub`
+2. Check that `.sops.yaml` carries the host's age recipient
 3. Re-encrypt secrets: `sops updatekeys secrets/secrets.yaml`
 4. See [Secret Management](Secret-Management) for details
 
@@ -326,8 +352,9 @@ Disko enables you to declare your disk layout (partitions, filesystems, mount po
 
 - `hosts/desktop/disko.nix`: Standard desktop with ext4, 16GB swap
 - `hosts/surface/disko.nix`: Surface laptop with ext4, 8GB swap
-- `hosts/portable/disko.nix`: ZFS with impermanence, optional swap
+- `hosts/m920q/disko.nix`: ZFS with impermanence
 - `hosts/hp-probook-wsl/`: No disko config (WSL manages its own storage)
+- `hosts/portable/`: ISO-only recovery image, no disko config
 
 ### Customizing Partition Layout
 
@@ -367,9 +394,10 @@ swap = {
 # swap = { ... };
 ```
 
-**Add swap to portable (ZFS) host:**
+**Add swap to the ZFS host:**
 
-Uncomment the swap section in `hosts/portable/disko.nix`:
+Add a swap partition to `hosts/m920q/disko.nix` alongside the existing ZFS
+partition:
 
 ```nix
 swap = {
@@ -413,28 +441,28 @@ rsync -av /backup/per/ /per/
 rsync -av /backup/home/ /home/
 ```
 
-### ZFS-Specific Notes (Portable Host)
+### ZFS-Specific Notes (m920q)
 
-The portable host uses ZFS with impermanence:
+The server host uses ZFS with impermanence:
 
 - **Ephemeral root**: Root filesystem rolled back to blank snapshot on boot
 - **Persistent datasets**: `/per`, `/home`, `/nix` survive reboots
 - **Snapshots**: Automatic snapshots enabled for `/per` and `/home`
-- **Blank snapshot**: Created by `postCreateHook` in disko config
+- **Blank snapshot**: Created by `postCreateHook` in the disko config
 
-The `boot-zfs.nix` module handles the root rollback via initrd service.
+The shared `hosts/boot-zfs.nix` module handles the root rollback via an initrd
+service.
 
 ### Testing in VMs
 
 Test disko configs safely in VMs before physical installation:
 
 ```bash
-# Build VM with disko configuration
-nix run .#vm-desktop
-
-# VM creates temporary disk image
-# No risk to physical hardware
+# Build and run a VM integration test
+just test-vm caddy-proxy
 ```
+
+VM tests use a temporary disk image and do not touch physical hardware.
 
 ### Troubleshooting
 

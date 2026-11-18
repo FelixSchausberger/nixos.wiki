@@ -19,14 +19,14 @@ Welcome to the documentation wiki for this NixOS and Home Manager configuration.
 This is a personal NixOS and Home Manager configuration using:
 - Flakes and flake-parts architecture
 - Modular system and home configurations
-- Multiple host support (desktop, portable, surface, hp-probook-wsl)
+- Multiple host support (desktop, m920q, surface, hp-probook-wsl)
 - ZFS with opt-in state (darling erasure)
 - sops-nix for secret management
 
 ### Main Repository
 
-- [README.md](../../) - Technical reference and quick start
-- [CLAUDE.md](../../blob/main/CLAUDE.md) - AI assistant guidelines
+- [README.md](https://github.com/FelixSchausberger/nixos/blob/main/README.md) - Technical reference and quick start
+- [AGENTS.md](https://github.com/FelixSchausberger/nixos/blob/main/AGENTS.md) - AI assistant guidelines
 - [GitHub Repository](https://github.com/FelixSchausberger/nixos)
 
 ### Key Features
@@ -45,9 +45,11 @@ This is a personal NixOS and Home Manager configuration using:
 
 **Host Configurations:**
 - Desktop workstation (desktop)
-- Portable laptop (portable)
+- Homelab server (m920q)
 - Microsoft Surface (surface)
 - WSL environment (hp-probook-wsl)
+- Portable recovery ISO (portable, `.#installer-iso-portable`)
+- Shelf config (hp-probook-vmware, `flake.legacyConfigurations`)
 
 ## Documentation Structure
 
@@ -59,7 +61,8 @@ The wiki only contains operational runbooks that are hard to keep inline:
 - **Secret Management** for sops-nix key and secret operations
 - **Intel AMT Remote Management** for out-of-band access and power control
 
-For quick reference and architecture overview, see the [main README](../../).
+For quick reference and architecture overview, see the
+[main README](https://github.com/FelixSchausberger/nixos/blob/main/README.md).
 
 ## Getting Help
 
